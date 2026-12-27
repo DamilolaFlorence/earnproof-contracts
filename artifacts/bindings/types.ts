@@ -873,9 +873,9 @@ export const CROSS_CONTRACT_INTENT_DIGEST_VERSION = 1;
  * different callee, replayed on a different network, applied to a different
  * operation, or reused after the expiry ledger has passed.
  *
- * The digest is produced by proof-registry immediately before making each
- * cross-contract call and can be verified off-chain by any party that knows
- * the preimage fields.
+ * The digest is produced by proof-registry immediately before each
+ * cross-contract call it makes and can be verified off-chain by any party
+ * that knows the preimage fields.
  */
 export interface CrossContractIntentDigest {
   /** Encoding version; always CROSS_CONTRACT_INTENT_DIGEST_VERSION. */
@@ -898,7 +898,7 @@ export interface CrossContractIntentDigest {
   network_id: string; // BytesN<32> as hex string
   /**
    * The intent expires at this ledger sequence (exclusive).
-   * Set to current_ledger + 1 at registration time.
+   * The registration path sets this to current_ledger + 1.
    */
   expires_at_ledger: number; // u32
   /** The 32-byte digest committing all of the above fields. */
@@ -909,7 +909,8 @@ export interface CrossContractIntentDigest {
  * Parameters for proof_registry::get_cross_contract_intent_digest
  *
  * Computes and returns a CrossContractIntentDigest for a planned cross-contract
- * call. The expiry must be strictly greater than the current ledger sequence.
+ * call. The expiry must be strictly greater than the current ledger sequence;
+ * a stale expiry is rejected with the published code 338.
  */
 export interface GetCrossContractIntentDigestParams {
   callee: string; // Address of the intended callee
@@ -922,18 +923,3 @@ export interface GetCrossContractIntentDigestParams {
  * Return type: CrossContractIntentDigest
  */
 export type GetCrossContractIntentDigestResult = CrossContractIntentDigest;
-
-/**
- * Parameters for proof_registry::get_stored_intent_digest
- *
- * Returns the most recently stored cross-contract intent digest for the given
- * operation, or null if no registration has completed since deployment.
- */
-export interface GetStoredIntentDigestParams {
-  operation: string; // Symbol as string
-}
-
-/**
- * Return type: Option<CrossContractIntentDigest>
- */
-export type GetStoredIntentDigestResult = CrossContractIntentDigest | null;

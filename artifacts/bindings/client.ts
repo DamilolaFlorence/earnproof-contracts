@@ -1013,6 +1013,28 @@ export class EarnProofClient {
       (val) => scValToNative(val) as string
     );
   }
+  /**
+   * Compute the cross-contract intent digest for a planned call (issue #354).
+   * Binds caller, callee, operation, payload commitment, network, and expiry
+   * ledger. A stale expiry (at or before the current ledger) is rejected by
+   * the contract with the published code 338.
+   */
+  async getCrossContractIntentDigest(
+    params: GetCrossContractIntentDigestParams
+  ): Promise<GetCrossContractIntentDigestResult> {
+    return this.invoke(
+      this.proofRegistry,
+      this.config.proofRegistryId,
+      "get_cross_contract_intent_digest",
+      [
+        nativeToScVal(params.callee, { type: "address" }),
+        nativeToScVal(params.operation, { type: "symbol" }),
+        nativeToScVal(this.hexToBytes(params.payload_commitment), { type: "bytes" }),
+        nativeToScVal(params.expires_at_ledger, { type: "u32" }),
+      ],
+      (val) => scValToNative(val) as GetCrossContractIntentDigestResult
+    );
+  }
 }
 
 // Re-export types for consumer convenience
