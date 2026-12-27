@@ -389,6 +389,11 @@ fn declared_variants() -> std::vec::Vec<(&'static str, &'static str, u32)> {
             "UnsupportedEventDomain",
             ProofError::UnsupportedEventDomain as u32,
         ),
+        (
+            "ProofError",
+            "IntentBindingFailed",
+            ProofError::IntentBindingFailed as u32,
+        ),
     ]
 }
 

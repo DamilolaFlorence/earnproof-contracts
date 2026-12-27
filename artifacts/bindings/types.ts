@@ -856,3 +856,84 @@ export function asHash32(value: string): Hash32 {
   }
   return value as Hash32;
 }
+
+// ── Cross-Contract Intent Digest (issue #354) ────────────────
+
+/**
+ * Encoding version for CrossContractIntentDigest and its preimage.
+ * Matches CROSS_CONTRACT_INTENT_DIGEST_VERSION in packages/shared/src/lib.rs.
+ */
+export const CROSS_CONTRACT_INTENT_DIGEST_VERSION = 1;
+
+/**
+ * A cryptographic binding that ties a cross-contract call to its caller,
+ * callee, operation name, payload commitment, network, and expiry ledger.
+ *
+ * A valid intent for one dependency or operation cannot be redirected to a
+ * different callee, replayed on a different network, applied to a different
+ * operation, or reused after the expiry ledger has passed.
+ *
+ * The digest is produced by proof-registry immediately before making each
+ * cross-contract call and can be verified off-chain by any party that knows
+ * the preimage fields.
+ */
+export interface CrossContractIntentDigest {
+  /** Encoding version; always CROSS_CONTRACT_INTENT_DIGEST_VERSION. */
+  version: number; // u32
+  /** Contract address of the caller (the proof-registry contract). */
+  caller: string; // Address
+  /** Contract address of the intended callee (e.g. protocol-config). */
+  callee: string; // Address
+  /** The operation the caller intends to invoke on the callee. */
+  operation: string; // Symbol as string
+  /**
+   * SHA-256 commitment over the XDR-encoded call arguments.
+   * Binds the specific payload so arguments cannot be swapped.
+   */
+  payload_commitment: string; // BytesN<32> as hex string
+  /**
+   * Network identifier from the host ledger (SHA-256 of the network passphrase).
+   * Prevents replay across networks.
+   */
+  network_id: string; // BytesN<32> as hex string
+  /**
+   * The intent expires at this ledger sequence (exclusive).
+   * Set to current_ledger + 1 at registration time.
+   */
+  expires_at_ledger: number; // u32
+  /** The 32-byte digest committing all of the above fields. */
+  digest: string; // BytesN<32> as hex string
+}
+
+/**
+ * Parameters for proof_registry::get_cross_contract_intent_digest
+ *
+ * Computes and returns a CrossContractIntentDigest for a planned cross-contract
+ * call. The expiry must be strictly greater than the current ledger sequence.
+ */
+export interface GetCrossContractIntentDigestParams {
+  callee: string; // Address of the intended callee
+  operation: string; // Symbol as string
+  payload_commitment: string; // BytesN<32> as hex string
+  expires_at_ledger: number; // u32 — must be > current ledger
+}
+
+/**
+ * Return type: CrossContractIntentDigest
+ */
+export type GetCrossContractIntentDigestResult = CrossContractIntentDigest;
+
+/**
+ * Parameters for proof_registry::get_stored_intent_digest
+ *
+ * Returns the most recently stored cross-contract intent digest for the given
+ * operation, or null if no registration has completed since deployment.
+ */
+export interface GetStoredIntentDigestParams {
+  operation: string; // Symbol as string
+}
+
+/**
+ * Return type: Option<CrossContractIntentDigest>
+ */
+export type GetStoredIntentDigestResult = CrossContractIntentDigest | null;

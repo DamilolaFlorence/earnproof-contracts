@@ -1357,6 +1357,11 @@ pub enum ProofError {
     /// A mutating batch repeats an identifier already present earlier in the
     /// same request. Recovery: remove the duplicate and resubmit the batch.
     DuplicateBatchElement = 337,
+    /// A cross-contract call intent digest failed verification: the caller,
+    /// callee, operation, payload commitment, network, or expiry does not match
+    /// the declared digest, or the intent has expired. This prevents replay and
+    /// redirection of cross-contract calls.
+    IntentBindingFailed = 338,
 }
 
 /// Versioned asset identifier accepted by context-aware proof registration.
@@ -2134,6 +2139,158 @@ pub fn signed_intent_domain(
         )
             .to_xdr(env),
     )
+}
+
+// ?? cross-contract intent digest (issue #354) ??????????????????????????????????????
+
+/// Encoding version for [`CrossContractIntentDigest`] and its preimage.
+pub const CROSS_CONTRACT_INTENT_DIGEST_VERSION: u32 = 1;
+
+/// A cryptographic binding that ties a cross-contract call to its caller,
+/// callee, operation name, payload commitment, network, and expiry ledger.
+///
+/// A valid intent for one dependency or operation cannot be redirected to a
+/// different callee, replayed on a different network, applied to a different
+/// operation, or reused after the expiry ledger has passed.
+///
+/// The [`CrossContractIntentDigest`] is produced by the **caller** immediately
+/// before making the cross-contract call and can be verified by any party that
+/// knows the preimage.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CrossContractIntentDigest {
+    /// Encoding version; always [`CROSS_CONTRACT_INTENT_DIGEST_VERSION`].
+    pub version: u32,
+    /// Contract address of the caller (the contract issuing the call).
+    pub caller: Address,
+    /// Contract address of the intended callee.
+    pub callee: Address,
+    /// The operation the caller intends to invoke on the callee.
+    pub operation: Symbol,
+    /// SHA-256 commitment over the XDR-encoded call arguments, binding the
+    /// specific payload to this intent so the arguments cannot be swapped.
+    pub payload_commitment: BytesN<32>,
+    /// Network identifier from the host ledger (`env.ledger().network_id()`).
+    /// Prevents replay across networks.
+    pub network_id: BytesN<32>,
+    /// The intent expires at this ledger sequence (exclusive). A call attempted
+    /// at or after `expires_at_ledger` must be rejected.
+    pub expires_at_ledger: u32,
+    /// The 32-byte digest committing all of the above fields.
+    pub digest: BytesN<32>,
+}
+
+/// Computes the payload commitment for a set of XDR-serialisable call arguments.
+///
+/// Pass the tuple of arguments exactly as they will be passed to the callee.
+/// Any value that implements `ToXdr` is accepted. The resulting hash is what
+/// goes into [`CrossContractIntentDigest::payload_commitment`].
+pub fn cross_contract_payload_commitment(env: &Env, payload: &Bytes) -> BytesN<32> {
+    env.crypto().sha256(
+        &(
+            Symbol::new(env, "earnproof_cc_payload"),
+            payload.clone(),
+        )
+            .to_xdr(env),
+    )
+}
+
+/// Builds a [`CrossContractIntentDigest`] binding the cross-contract call.
+///
+/// # Arguments
+///
+/// * `caller` — `env.current_contract_address()` of the invoking contract.
+/// * `callee` — the address of the dependency being called.
+/// * `operation` — a [`Symbol`] naming the entry point being invoked.
+/// * `payload_commitment` — the result of calling
+///   [`cross_contract_payload_commitment`] on the XDR-encoded arguments.
+/// * `expires_at_ledger` — ledger sequence after which this intent is stale.
+pub fn cross_contract_intent_digest(
+    env: &Env,
+    caller: &Address,
+    callee: &Address,
+    operation: &Symbol,
+    payload_commitment: &BytesN<32>,
+    expires_at_ledger: u32,
+) -> CrossContractIntentDigest {
+    let network_id = env.ledger().network_id();
+    let raw = (
+        CROSS_CONTRACT_INTENT_DIGEST_VERSION,
+        Symbol::new(env, "earnproof_cc_intent"),
+        caller.clone(),
+        callee.clone(),
+        operation.clone(),
+        payload_commitment.clone(),
+        network_id.clone(),
+        expires_at_ledger,
+    )
+        .to_xdr(env);
+    let digest = env.crypto().sha256(&raw);
+    CrossContractIntentDigest {
+        version: CROSS_CONTRACT_INTENT_DIGEST_VERSION,
+        caller: caller.clone(),
+        callee: callee.clone(),
+        operation: operation.clone(),
+        payload_commitment: payload_commitment.clone(),
+        network_id,
+        expires_at_ledger,
+        digest,
+    }
+}
+
+/// Verifies that a [`CrossContractIntentDigest`] was constructed correctly and
+/// is still valid at `current_ledger`.
+///
+/// Returns `true` only when **all** of the following hold:
+/// 1. `intent.version == CROSS_CONTRACT_INTENT_DIGEST_VERSION`
+/// 2. `intent.caller` matches the expected caller address.
+/// 3. `intent.callee` matches the expected callee address.
+/// 4. `intent.operation` matches the expected operation symbol.
+/// 5. `intent.payload_commitment` matches the expected payload commitment.
+/// 6. `intent.network_id` matches the current ledger network id.
+/// 7. `current_ledger < intent.expires_at_ledger` (not yet expired).
+/// 8. The stored `intent.digest` equals the value recomputed from fields 1-7.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_cross_contract_intent(
+    env: &Env,
+    intent: &CrossContractIntentDigest,
+    expected_caller: &Address,
+    expected_callee: &Address,
+    expected_operation: &Symbol,
+    expected_payload_commitment: &BytesN<32>,
+    current_ledger: u32,
+) -> bool {
+    if intent.version != CROSS_CONTRACT_INTENT_DIGEST_VERSION {
+        return false;
+    }
+    if &intent.caller != expected_caller {
+        return false;
+    }
+    if &intent.callee != expected_callee {
+        return false;
+    }
+    if &intent.operation != expected_operation {
+        return false;
+    }
+    if &intent.payload_commitment != expected_payload_commitment {
+        return false;
+    }
+    if intent.network_id != env.ledger().network_id() {
+        return false;
+    }
+    if current_ledger >= intent.expires_at_ledger {
+        return false;
+    }
+    // Recompute and compare the digest over the declared fields.
+    let recomputed = cross_contract_intent_digest(
+        env,
+        expected_caller,
+        expected_callee,
+        expected_operation,
+        expected_payload_commitment,
+        intent.expires_at_ledger,
+    );
+    intent.digest == recomputed.digest
 }
 
 /// Event domains for which a contract reports a sequence range. Every event

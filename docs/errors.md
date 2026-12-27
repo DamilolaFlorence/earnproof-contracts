@@ -156,6 +156,7 @@ A Soroban contract error is a type and a number. It carries no message, no paylo
 | 330 | `StaleConsentWithdrawalSequence` | `ProofError` | proof-registry | returned | after-caller-change | 409 |
 | 331 | `InvalidConsentWithdrawalReason` | `ProofError` | proof-registry | returned | never | 400 |
 | 332 | `UnsupportedEventDomain` | `ProofError` | proof-registry | returned | never | 400 |
+| 338 | `IntentBindingFailed` | `ProofError` | proof-registry | returned | after-caller-change | 400 |
 
 ## Details
 
@@ -1005,5 +1006,16 @@ A Soroban contract error is a type and a number. It carries no message, no paylo
 - Remediation: Query the domain on the contract that emits it: config-change and pause acknowledgements on protocol-config, consent withdrawals on proof-registry.
 - Suggested HTTP status: 400
 - Client message: "Event domain is not supported"
+
+### 338 - `IntentBindingFailed`
+
+- Enum: `ProofError`
+- Domain: proof-registry
+- Status: returned
+- Retry: after-caller-change
+- Cause: A cross-contract call intent digest failed verification: caller, callee, operation, payload commitment, network, or expiry did not match the declared digest, or the intent ledger has passed.
+- Remediation: Recompute the cross-contract intent digest for the current ledger and the exact call arguments, then resubmit. A valid intent for one dependency or operation cannot be redirected or replayed.
+- Suggested HTTP status: 400
+- Client message: "Cross-contract intent binding failed"
 
 <!-- END GENERATED -->

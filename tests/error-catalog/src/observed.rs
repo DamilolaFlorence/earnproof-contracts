@@ -475,6 +475,15 @@ fn every_returned_code_is_produced_by_a_real_failure_path() {
         ),
     );
     observed.record(
+        "proof-registry stale cross-contract intent expiry",
+        code(initial_dep.proofs.try_get_cross_contract_intent_digest(
+            &initial_dep.config_id,
+            &soroban_sdk::Symbol::new(env, "register_proof"),
+            &bytes32(env, 75),
+            &env.ledger().sequence(),
+        )),
+    );
+    observed.record(
         "proof-registry duplicate proof id",
         code(initial_dep.proofs.try_register_proof_typed(
             &proof_id,
@@ -821,6 +830,35 @@ fn a_paused_protocol_is_reported_as_contract_paused() {
         ContractError::ProtocolPaused as u32,
         "proof-registry ContractPaused must not collide with the common ProtocolPaused code"
     );
+}
+
+#[test]
+fn a_stale_intent_expiry_is_reported_as_intent_binding_failed() {
+    // Issue #354: the cross-contract intent digest binds caller, callee,
+    // operation, payload commitment, network, and expiry. An expiry at or
+    // before the current ledger is a replay window that must close with this
+    // code, so the catalog keeps describing the deployed behaviour.
+    let deployment = deployment();
+    let env = &deployment.env;
+
+    let result = deployment.proofs.try_get_cross_contract_intent_digest(
+        &deployment.config_id,
+        &soroban_sdk::Symbol::new(env, "register_proof"),
+        &bytes32(env, 9),
+        &env.ledger().sequence(),
+    );
+
+    assert_eq!(result, Err(Ok(ProofError::IntentBindingFailed)));
+
+    // The accepting boundary: one ledger into the future still succeeds, so
+    // the rejection above is the expiry rule and not an unconditional refusal.
+    let accepted = deployment.proofs.try_get_cross_contract_intent_digest(
+        &deployment.config_id,
+        &soroban_sdk::Symbol::new(env, "register_proof"),
+        &bytes32(env, 9),
+        &(env.ledger().sequence() + 1),
+    );
+    assert!(matches!(accepted, Ok(Ok(_))));
 }
 
 #[test]

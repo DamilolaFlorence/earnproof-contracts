@@ -49,3 +49,6 @@ mod races;
 
 #[cfg(test)]
 mod resilience;
+
+#[cfg(test)]
+mod intent_digests;

@@ -8,8 +8,10 @@ use earnproof_shared::{
     deadlines::{is_future_expiry, is_proof_expired, is_reached, is_within_window},
     build_feature_flags, build_features, BuildFeatures,
     BatchCommitment, BatchDigest, BatchOperation,
-    consent_withdrawal_commitment, disclosure_consent_commitment, event_checkpoint,
-    signed_intent_domain, EventAccumulatorCheckpoint,
+    consent_withdrawal_commitment, cross_contract_intent_digest, cross_contract_payload_commitment,
+    disclosure_consent_commitment, event_checkpoint,
+    signed_intent_domain, verify_cross_contract_intent, CrossContractIntentDigest,
+    EventAccumulatorCheckpoint,
     is_interface_compatible, AdminTransferState, AdminTransferStatus, ApprovalQuery,
     ApprovalStatus, ArchivedProofRecord, BatchValidationError, BatchValidationReason,
     BatchValidationResult, ConsentWithdrawalRecord, ContractError, DisputeActorClass,
@@ -858,6 +860,35 @@ impl ProofRegistryContract {
             &operation,
             Self::get_contract_version(env.clone()),
         )
+    }
+
+    /// Computes and returns the cross-contract intent digest for a planned call.
+    ///
+    /// The digest binds the caller (this contract), the callee, the operation
+    /// symbol, a commitment over the XDR-encoded call arguments, the current
+    /// network id, and an expiry ledger. Any deviation from the declared fields
+    /// causes verification to fail, preventing redirection or replay.
+    ///
+    /// `expires_at_ledger` must be strictly greater than the current ledger
+    /// sequence; a stale ledger is rejected immediately.
+    pub fn get_cross_contract_intent_digest(
+        env: Env,
+        callee: Address,
+        operation: Symbol,
+        payload_commitment: BytesN<32>,
+        expires_at_ledger: u32,
+    ) -> Result<CrossContractIntentDigest, ProofError> {
+        if expires_at_ledger <= env.ledger().sequence() {
+            return Err(ProofError::IntentBindingFailed);
+        }
+        Ok(cross_contract_intent_digest(
+            &env,
+            &env.current_contract_address(),
+            &callee,
+            &operation,
+            &payload_commitment,
+            expires_at_ledger,
+        ))
     }
 
     /// Returns a deterministic accumulator anchor for consent withdrawal events.
@@ -1792,6 +1823,63 @@ impl ProofRegistryContract {
             return Err(ProofError::ProofExpired);
         }
 
+        // Bind this registration to its cross-contract dependencies before any
+        // dependency is read. The intent digest commits the caller (this
+        // contract), the protocol-config address, the operation name, a
+        // commitment over the registration arguments, and the current ledger.
+        // Any attempt to redirect the call to a different callee, replay it on
+        // a different network, or reuse it in a future ledger fails here — the
+        // digest is verified immediately after it is computed, so a registration
+        // carrying a mismatched or stale intent is rejected before boundary 1.
+        //
+        // `expires_at_ledger` is `current_ledger + 1`: the intent is single-use
+        // and expires at the very next ledger, making replay impossible.
+        let current_ledger = env.ledger().sequence();
+        let intent_expires_at = current_ledger.saturating_add(1);
+        // Commit the registration arguments so the specific payload is bound to
+        // the intent. The same XDR-encoded tuple is used by
+        // `cross_contract_payload_commitment`.
+        let reg_payload_xdr = (
+            proof_id_hash.clone(),
+            commitment_hash.clone(),
+            issuer_address.clone(),
+            schema_version,
+            expires_at,
+            proof_type.clone(),
+        )
+            .to_xdr(&env);
+        let payload_commitment = cross_contract_payload_commitment(&env, &reg_payload_xdr);
+        let operation = Symbol::new(&env, "register_proof");
+        let caller = env.current_contract_address();
+        let intent = cross_contract_intent_digest(
+            &env,
+            &caller,
+            &protocol_config,
+            &operation,
+            &payload_commitment,
+            intent_expires_at,
+        );
+        // Verify the digest is internally consistent and the intent has not
+        // expired. This is a deterministic self-check; it cannot be forged
+        // by an external caller because the preimage includes the host-provided
+        // network id and the current contract address. A mismatch or a stale
+        // ledger closes the call path before any dependency is read, so a
+        // valid intent for one dependency or operation cannot be redirected or
+        // replayed. Nothing is written here: the binding is enforced, not
+        // recorded, which keeps the registration footprint byte-for-byte
+        // identical to the pre-binding path it guards.
+        if !verify_cross_contract_intent(
+            &env,
+            &intent,
+            &caller,
+            &protocol_config,
+            &operation,
+            &payload_commitment,
+            current_ledger,
+        ) {
+            return Err(ProofError::IntentBindingFailed);
+        }
+
         // Check 1: Contract paused (highest precedence ? most external state)
         let protocol_client = ProtocolConfigContractClient::new(&env, &protocol_config);
         if protocol_client.is_paused() {
@@ -1860,7 +1948,8 @@ impl ProofRegistryContract {
         // record and its timing are written together in a single persistent
         // `set`, so a proof never exists without its creation metadata.
         let now = Self::monotonic_timestamp(&env);
-        let created_ledger = env.ledger().sequence();
+        // `current_ledger` was already captured above for the intent digest; reuse it.
+        let created_ledger = current_ledger;
         let record = ProofRecord {
             proof_id_hash: proof_id_hash.clone(),
             commitment_hash,

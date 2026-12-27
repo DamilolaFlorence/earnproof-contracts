@@ -8,6 +8,20 @@
 
   "functions": [
     {
+      "name": "get_cross_contract_intent_digest",
+      "inputs": [
+        { "name": "env", "type": "Env" },
+        { "name": "callee", "type": "Address" },
+        { "name": "operation", "type": "Symbol" },
+        { "name": "payload_commitment", "type": "BytesN<32>" },
+        { "name": "expires_at_ledger", "type": "u32" }
+      ],
+      "output": "Result<CrossContractIntentDigest, ProofError>",
+      "access": "public",
+      "auth": "none",
+      "note": "Additive (issue #354): binds a planned cross-contract call to caller, callee, operation, payload commitment, network, and expiry ledger"
+    },
+    {
       "name": "get_latest_batch_commitment",
       "inputs": [
         { "name": "env", "type": "Env" }
@@ -381,6 +395,21 @@
 
   "types": [
     {
+      "name": "CrossContractIntentDigest",
+      "kind": "struct",
+      "fields": [
+        { "name": "version", "type": "u32" },
+        { "name": "caller", "type": "Address" },
+        { "name": "callee", "type": "Address" },
+        { "name": "operation", "type": "Symbol" },
+        { "name": "payload_commitment", "type": "BytesN<32>" },
+        { "name": "network_id", "type": "BytesN<32>" },
+        { "name": "expires_at_ledger", "type": "u32" },
+        { "name": "digest", "type": "BytesN<32>" }
+      ],
+      "note": "Additive (issue #354): versioned binding of a cross-contract call intent; carried in call results, never in storage"
+    },
+    {
       "name": "DataKey",
       "kind": "enum",
       "variants": [
@@ -455,7 +484,8 @@
     { "name": "InvalidSchemaVersion", "code": 304, "category": "domain", "shared": true, "note": "Overloaded: schema_version == 0, protocol paused, issuer inactive" },
     { "name": "SchemaVersionNotApproved", "code": 305, "category": "domain", "shared": true },
     { "name": "InvalidAddress", "code": 306, "category": "domain", "shared": true },
-    { "name": "InvalidProofContext", "code": 317, "category": "domain", "shared": true }
+    { "name": "InvalidProofContext", "code": 317, "category": "domain", "shared": true },
+    { "name": "IntentBindingFailed", "code": 338, "category": "domain", "shared": true, "note": "Additive (issue #354): cross-contract intent digest verification failed or expired" }
   ],
 
   "events": [

@@ -155,7 +155,7 @@ pub struct ErrorSpec {
 }
 
 /// Every published error, ordered by code.
-pub const ERROR_CATALOG: [ErrorSpec; 70] = [
+pub const ERROR_CATALOG: [ErrorSpec; 71] = [
     ErrorSpec {
         code: 1,
         name: "AlreadyInitialized",
@@ -1079,6 +1079,18 @@ pub const ERROR_CATALOG: [ErrorSpec; 70] = [
         remediation: "Query the domain on the contract that emits it: config-change and pause acknowledgements on protocol-config, consent withdrawals on proof-registry.",
         http_status: 400,
         client_message: "Event domain is not supported",
+    },
+    ErrorSpec {
+        code: 338,
+        name: "IntentBindingFailed",
+        enum_name: "ProofError",
+        domain: Domain::ProofRegistry,
+        status: Status::Returned,
+        cause: "A cross-contract call intent digest failed verification: caller, callee, operation, payload commitment, network, or expiry did not match the declared digest, or the intent ledger has passed.",
+        retry: Retry::AfterCallerChange,
+        remediation: "Recompute the cross-contract intent digest for the current ledger and the exact call arguments, then resubmit. A valid intent for one dependency or operation cannot be redirected or replayed.",
+        http_status: 400,
+        client_message: "Cross-contract intent binding failed",
     },
 ];
 
